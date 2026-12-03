@@ -1,0 +1,624 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8">
+<meta http-equiv="X-UA-Compatible" content="ie=edge">
+<meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+<meta name="author" content="Scott Spencer">
+<meta name="description" content="An earlier tutorial showed how to hand-code a gradient in C&#43;&#43;, and then how to spread one chain&rsquo;s gradient over the cores of one machine. This one carries the same idea across machines: Macs joined by Thunderbolt 5 cables and RDMA, where a chain&rsquo;s parameters and gradients cross from one Mac&rsquo;s memory to another&rsquo;s in a fraction of a millisecond.
+From the cores of one Mac to several Macs The earlier tutorial has two sections on threading a single chain: one with reduce_sum and one with raw TBB. Both rest on one observation. A chain&rsquo;s steps are sequential, but the work inside one step is a sum: the log likelihood adds a term for every observation, and so does its gradient. So we cut the observations into slices, each core evaluates a slice, and we add the partial sums. The chain is still one chain. Each of its gradients arrives sooner.
+" />
+<meta name="keywords" content="Scott Spencer, Bayesian modeling, Stan, sports analytics, Columbia University, MLB, Premier League, physics-informed models, generative modeling, Stan, C&#43;&#43;, parallel computing, RDMA, Thunderbolt, Bayesian modeling" />
+<meta name="robots" content="noodp" />
+<meta name="theme-color" content="#252627" />
+<link rel="canonical" href="https://ssp3nc3r.github.io/post/one-stan-chain-across-rdma-connected-macs/" />
+
+
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-1V94CLF78W"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+
+  gtag('config', 'G-1V94CLF78W');
+</script>
+
+
+    <title>
+        
+            One Stan chain across RDMA-connected Macs :: Dr. Scott Spencer 
+        
+    </title>
+
+
+
+<link href="https://cdnjs.cloudflare.com/ajax/libs/flag-icon-css/3.2.1/css/flag-icon.min.css" rel="stylesheet"
+    type="text/css">
+
+
+
+<link rel="stylesheet" href="https://ssp3nc3r.github.io/main.min.d814cf833213d446ba235aa22dd9d7b7ea71e9f96be092ffac602d0030f4f2c2.css">
+
+
+    
+        <link rel="stylesheet" type="text/css" href="https://ssp3nc3r.github.io/css/custom.css">
+    
+
+
+
+    <link rel="apple-touch-icon" sizes="180x180" href="https://ssp3nc3r.github.io/apple-touch-icon.png">
+    <link rel="icon" type="image/png" sizes="32x32" href="https://ssp3nc3r.github.io/favicon-32x32.png">
+    <link rel="icon" type="image/png" sizes="16x16" href="https://ssp3nc3r.github.io/favicon-16x16.png">
+    <link rel="manifest" href="https://ssp3nc3r.github.io/site.webmanifest">
+    <link rel="shortcut icon" href="https://ssp3nc3r.github.io/favicon.ico">
+    <meta name="msapplication-TileColor" content="#252627">
+    <meta name="theme-color" content="#252627">
+
+
+  <meta itemprop="name" content="One Stan chain across RDMA-connected Macs">
+  <meta itemprop="description" content="An earlier tutorial showed how to hand-code a gradient in C&#43;&#43;, and then how to spread one chain’s gradient over the cores of one machine. This one carries the same idea across machines: Macs joined by Thunderbolt 5 cables and RDMA, where a chain’s parameters and gradients cross from one Mac’s memory to another’s in a fraction of a millisecond.
+From the cores of one Mac to several Macs The earlier tutorial has two sections on threading a single chain: one with reduce_sum and one with raw TBB. Both rest on one observation. A chain’s steps are sequential, but the work inside one step is a sum: the log likelihood adds a term for every observation, and so does its gradient. So we cut the observations into slices, each core evaluates a slice, and we add the partial sums. The chain is still one chain. Each of its gradients arrives sooner.">
+  <meta itemprop="datePublished" content="2026-12-02T00:00:00+00:00">
+  <meta itemprop="dateModified" content="2026-12-02T00:00:00+00:00">
+  <meta itemprop="wordCount" content="4454">
+  <meta itemprop="image" content="https://ssp3nc3r.github.io/">
+  <meta itemprop="keywords" content="Stan,C&#43;&#43;,Parallel Computing,RDMA,Thunderbolt,Bayesian Modeling">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://ssp3nc3r.github.io/">
+  <meta name="twitter:title" content="One Stan chain across RDMA-connected Macs">
+  <meta name="twitter:description" content="An earlier tutorial showed how to hand-code a gradient in C&#43;&#43;, and then how to spread one chain’s gradient over the cores of one machine. This one carries the same idea across machines: Macs joined by Thunderbolt 5 cables and RDMA, where a chain’s parameters and gradients cross from one Mac’s memory to another’s in a fraction of a millisecond.
+From the cores of one Mac to several Macs The earlier tutorial has two sections on threading a single chain: one with reduce_sum and one with raw TBB. Both rest on one observation. A chain’s steps are sequential, but the work inside one step is a sum: the log likelihood adds a term for every observation, and so does its gradient. So we cut the observations into slices, each core evaluates a slice, and we add the partial sums. The chain is still one chain. Each of its gradients arrives sooner.">
+
+
+
+    <meta property="article:section" content="Stan" />
+
+    <meta property="article:section" content="Bayesian" />
+
+    <meta property="article:section" content="C&#43;&#43;" />
+
+    <meta property="article:section" content="Performance" />
+
+
+
+    <meta property="article:published_time" content="2026-12-02 00:00:00 &#43;0000 UTC" />
+
+
+
+
+
+
+
+</head>
+
+    <body class="dark-theme">
+        <div class="container">
+            <header class="header">
+    <span class="header__inner">
+        <a href="https://ssp3nc3r.github.io/" style="text-decoration: none;">
+    <div class="logo">
+        
+            <span class="logo__mark">></span>
+            <span class="logo__text"> update_beliefs()</span>
+            <span class="logo__cursor" style=
+                  "
+                   background-color:#67a2c9;
+                   ">
+            </span>
+        
+    </div>
+</a>
+
+
+        <span class="header__right">
+            
+                <nav class="menu">
+    <ul class="menu__inner"><li><a href="https://ssp3nc3r.github.io/about/">About</a></li><li><a href="https://ssp3nc3r.github.io/post/">Blog</a></li><li><a href="https://ssp3nc3r.github.io/publications/">Publications</a></li><li><a href="https://ssp3nc3r.github.io/teaching/">Teaching</a></li>
+    </ul>
+</nav>
+
+                <span class="menu-trigger">
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                        <path d="M0 0h24v24H0z" fill="none"/>
+                        <path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/>
+                    </svg>
+                </span>
+            
+
+            <span class="theme-toggle unselectable"><svg class="theme-toggler" width="24" height="24" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <path d="M22 41C32.4934 41 41 32.4934 41 22C41 11.5066 32.4934 3 22
+  3C11.5066 3 3 11.5066 3 22C3 32.4934 11.5066 41 22 41ZM7 22C7
+  13.7157 13.7157 7 22 7V37C13.7157 37 7 30.2843 7 22Z"/>
+</svg>
+</span>
+        </span>
+    </span>
+    
+</header>
+
+
+            <div class="content">
+                
+    <main class="post">
+
+        <div class="post-info">
+            
+            </p>
+        </div>
+
+        <article>
+            <h2 class="post-title"><a href="https://ssp3nc3r.github.io/post/one-stan-chain-across-rdma-connected-macs/">One Stan chain across RDMA-connected Macs</a></h2>
+
+            
+
+            <div class="post-content">
+                <p><em>An earlier <a href="https://ssp3nc3r.github.io/publications/papers/stan-custom-cpp-tutorial.html">tutorial</a> showed how to hand-code a gradient in C++, and then how to spread one chain&rsquo;s gradient over the cores of one machine. This one carries the same idea across machines: Macs joined by Thunderbolt 5 cables and RDMA, where a chain&rsquo;s parameters and gradients cross from one Mac&rsquo;s memory to another&rsquo;s in a fraction of a millisecond.</em></p>
+<h2 id="from-the-cores-of-one-mac-to-several-macs">From the cores of one Mac to several Macs</h2>
+<p>The earlier tutorial has two sections on threading a single chain: <a href="https://ssp3nc3r.github.io/publications/papers/stan-custom-cpp-tutorial.html#adding-parallelism-with-reduce_sum">one with <code>reduce_sum</code></a> and <a href="https://ssp3nc3r.github.io/publications/papers/stan-custom-cpp-tutorial.html#sec-raw-tbb">one with raw TBB</a>. Both rest on one observation. A chain&rsquo;s steps are sequential, but the work inside one step is a sum: the log likelihood adds a term for every observation, and so does its gradient. So we cut the observations into slices, each core evaluates a slice, and we add the partial sums. The chain is still one chain. Each of its gradients arrives sooner.</p>
+<p>That idea stops at the edge of the machine only because threads do. The sum itself has no such limit. A slice of the observations can be evaluated by a core in the same Mac or by a core in the Mac next to it, as long as that Mac has the data, receives the current parameter values, and returns its partial sum.</p>
+<p>The exchange has to be fast, because it happens at every gradient, and a chain computes hundreds of thousands of them. Recent Macs make it so. Two Macs joined by a Thunderbolt 5 cable can use RDMA, remote direct memory access, in which the network hardware moves bytes straight from one program&rsquo;s memory into the other&rsquo;s with very little help from the operating system. On my cable the 107,000 parameters of the example go out and their gradient comes back in 0.2 to 0.4 ms.</p>
+<p>This matters because the other use of a second machine, more chains, does nothing for the length of one chain. Four Macs run four chains in the time one Mac runs one. Each chain still starts every step from the end of its last one, and its warmup cannot be divided. A model in development often needs one chain that finishes sooner, so we can see whether a change worked. A production fit has the same need four times over: each of its four chains can be shared across the Macs, so that all four finish sooner than any one Mac could run them.</p>
+<p>I wrote a small C++ library, <a href="https://github.com/ssp3nc3r/coeval">coeval</a>, that shares a gradient between Macs in this way, and this tutorial walks through a complete example with it. The Macs need not match. A new Mac Studio M5 Ultra can be paired with a second one, or helped by the older machines already on the desk: on mine, the example&rsquo;s kernel takes 29 ms per gradient on the M5 Ultra alone, 18.6 ms when an M3 Ultra on a Thunderbolt 5 cable computes part of it, and 15.7 ms when an M2 Ultra on Ethernet joins as well.</p>
+<h2 id="the-idea">The idea</h2>
+<p>We&rsquo;ll call the process that needs the answer the <em>root</em>. In our case the root is the Stan model, running one chain. A <em>helper</em> is a small program on another Mac that waits for requests. Both load the same data at start, so the data never travels.</p>
+<p>At each gradient the root sends every helper the current parameter values, as plain doubles. The root evaluates the first rows of the data and each helper the next, all at the same time and each with all of its own cores. Each helper sends back its part of the log likelihood and of the gradient, and the root adds the parts.</p>
+<div class="inline-svg" style="display:block;width:100%;margin:25px 0"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 442" style="width:100%;height:auto;display:block" fill="currentColor" font-family="system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">One Stan chain sharing each gradient across four Macs</title>
+  <desc id="d">A Mac Studio M5 Ultra runs one Stan chain as the root. At every gradient it sends the parameters to three helpers: a second M5 Ultra and an M3 Ultra over Thunderbolt 5 with RDMA, and an M2 Ultra over 10 Gb Ethernet with TCP. Each Mac evaluates its own share of the rows and the helpers return their partial sums.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 1 L9 5 L0 9 z" fill="currentColor"/>
+    </marker>
+  </defs>
+
+  <!-- links: parameters to the helper (upper arrow), partial sums back (lower arrow) -->
+  <g fill="none" stroke="currentColor" stroke-width="1.25">
+    <path d="M225 152 L 493 45" marker-end="url(#a)"/>
+    <path d="M495 61 L 227 168" marker-end="url(#a)"/>
+    <path d="M225 178 L 493 178" marker-end="url(#a)"/>
+    <path d="M495 192 L 227 192" marker-end="url(#a)"/>
+    <g stroke-dasharray="5 4">
+      <path d="M225 202 L 493 309" marker-end="url(#a)"/>
+      <path d="M495 325 L 227 218" marker-end="url(#a)"/>
+    </g>
+  </g>
+  <g font-size="13" text-anchor="middle" font-style="italic" opacity="0.85">
+    <text x="356" y="89" transform="rotate(-21.8 356 89)">Thunderbolt 5, RDMA</text>
+    <text x="360" y="171">Thunderbolt 5, RDMA</text>
+    <text x="352" y="287" transform="rotate(21.8 352 287)">10 Gb Ethernet, TCP</text>
+  </g>
+
+  <!-- root -->
+  <rect x="10" y="128" width="215" height="112" rx="4" fill="currentColor" fill-opacity="0.09" stroke="currentColor" stroke-width="1.25"/>
+  <text x="24" y="156" font-size="15" font-weight="600">Mac Studio M5 Ultra</text>
+  <g font-size="13" opacity="0.85">
+    <text x="24" y="180">root: Stan, one chain</text>
+    <text x="24" y="200">the sampler and the priors</text>
+    <text x="24" y="220">the first rows</text>
+  </g>
+
+  <!-- helpers -->
+  <g fill="none" stroke="currentColor" stroke-width="1.25">
+    <rect x="495" y="14" width="215" height="78" rx="4"/>
+    <rect x="495" y="145" width="215" height="78" rx="4"/>
+    <rect x="495" y="276" width="215" height="78" rx="4"/>
+  </g>
+  <g font-size="15" font-weight="600">
+    <text x="509" y="41">Mac Studio M5 Ultra</text>
+    <text x="509" y="172">Mac Studio M3 Ultra</text>
+    <text x="509" y="303">Mac Studio M2 Ultra</text>
+  </g>
+  <g font-size="13" opacity="0.85">
+    <text x="509" y="62">helper</text>
+    <text x="509" y="80">the next rows</text>
+    <text x="509" y="193">helper</text>
+    <text x="509" y="211">the next rows</text>
+    <text x="509" y="324">helper</text>
+    <text x="509" y="342">the last rows</text>
+  </g>
+
+  <!-- what the arrows carry -->
+  <g font-size="13">
+    <path d="M10 328 L 50 328" fill="none" stroke="currentColor" stroke-width="1.25" marker-end="url(#a)"/>
+    <text x="60" y="332" opacity="0.85">parameters, at every gradient</text>
+    <path d="M52 352 L 12 352" fill="none" stroke="currentColor" stroke-width="1.25" marker-end="url(#a)"/>
+    <text x="60" y="356" opacity="0.85">the helper's part of the log likelihood and gradient</text>
+  </g>
+
+  <!-- the rows -->
+  <text x="10" y="394" font-size="13" opacity="0.85">Rows of the data, divided once at the start in proportion to each Mac's speed</text>
+  <g stroke="currentColor" stroke-width="1.25">
+    <rect x="10" y="404" width="231" height="30" fill="currentColor" fill-opacity="0.09"/>
+    <rect x="241" y="404" width="231" height="30" fill="none"/>
+    <rect x="472" y="404" width="147" height="30" fill="none"/>
+    <rect x="619" y="404" width="91" height="30" fill="none"/>
+  </g>
+  <g font-size="13" text-anchor="middle">
+    <text x="125" y="424">root, M5 Ultra</text>
+    <text x="356" y="424">M5 Ultra</text>
+    <text x="545" y="424">M3 Ultra</text>
+    <text x="664" y="424">M2 Ultra</text>
+  </g>
+</svg>
+</div>
+<p><em>Illustrative. One chain runs on the root. Each helper evaluates its share of the rows with its own cores and returns its part of every sum; the faster the Mac, the larger its share.</em></p>
+<p>In the example the message out is the <code>$P$</code> player abilities and two more parameters, and the message back is the gradient for each of them and the log likelihood.</p>
+<p>The time for one gradient is then that of the slowest part, plus the exchange. For 107,000 parameters the exchange is 856 kB each way, which costs between 0.2 and 2 ms depending on the link. We judge whether sharing pays from that number, and return to it under <a href="#timings">Timings</a>.</p>
+<p>The library is not specific to Stan. It is given a function that takes an array of doubles and returns an array of doubles, each element a sum over rows. A Stan likelihood with a hand-coded gradient happens to be such a function.</p>
+<h2 id="assumptions">Assumptions</h2>
+<p>You have a likelihood written as a C++ function on doubles that returns its value and its gradient, as in the earlier tutorial. You have CmdStan and cmdstanr, and you are comfortable in a terminal.</p>
+<p>The library runs on macOS. It has two ways to carry messages. On a Thunderbolt 5 cable between two Macs that both support it, it uses RDMA. On every other link (older Thunderbolt, Ethernet, or one Mac talking to itself) it uses TCP. You can follow every step of this tutorial on one Mac; the speed-up needs two.</p>
+<h2 id="the-example-model">The example model</h2>
+<p>The example is a choice model with enough structure to be slow. In each of <code>$M$</code> choice sets, one of <code>$J$</code> players is chosen. Player <code>$p$</code> has an ability <code>$\theta_p = \sigma z_p$</code>, and each offered player <code>$j$</code> in set <code>$m$</code> comes with a covariate <code>$x_{mj}$</code>. The slope on the covariate varies from set to set, <code>$\beta + \tau \varepsilon_m$</code> with <code>$\varepsilon_m \sim \mathrm{normal}(0, 1)$</code>, and we integrate <code>$\varepsilon_m$</code> out with <code>$G$</code> Gauss-Hermite nodes <code>$n_g$</code> and weights <code>$w_g$</code>. With the chosen player listed first, the utility of player <code>$j$</code> at node <code>$g$</code> is</p>
+<p><code>$$u_{gj} = \theta_{\text{player}[m, j]} + (\beta + \tau n_g)\, x_{mj},$$</code></p>
+<p>and the log likelihood of set <code>$m$</code> is</p>
+<p><code>$$\ell_m = \log \sum_{g=1}^{G} w_g \, \frac{\exp(u_{g1})}{\sum_{j=1}^{J} \exp(u_{gj})}.$$</code></p>
+<p>In plain Stan the whole model fits on a page:</p>
+<pre tabindex="0"><code class="language-stan" data-lang="stan">parameters {
+  vector[P] z; // standardised player ability
+  real&lt;lower=0&gt; sigma; // sd of player ability
+  real beta; // mean slope on the covariate
+  real&lt;lower=0&gt; tau; // sd of the slope across choice sets
+}
+model {
+  z ~ std_normal();
+  sigma ~ normal(0, 1);
+  beta ~ normal(0, 1);
+  tau ~ normal(0, 1);
+  for (m in 1:M) {
+    vector[J] theta = sigma * z[player[m]];
+    vector[G] a;
+    for (g in 1:G) {
+      a[g] = logw[g] + categorical_logit_lpmf(1 | theta + (beta + tau * node[g]) * x[m]);
+    }
+    target += log_sum_exp(a);
+  }
+}
+</code></pre><p>We keep this file. It is the model in its most readable form, and every faster version is checked against it. It is the reference for correctness only. The loop over choice sets is a sum of independent terms, so plain Stan can thread it with <code>reduce_sum</code>, as the earlier tutorial shows, and a hand-coded kernel is faster again. Every timing below starts from that end point: the hand-coded kernel already running on every core of one Mac.</p>
+<p>The timing data have 524,288 choice sets of 30 players each, 107,000 players and 15 nodes, so one gradient computes 236 million exponentials. The version we fit replaces the loop with one external function and keeps the parameters and priors in Stan:</p>
+<pre tabindex="0"><code class="language-stan" data-lang="stan">functions {
+  // Log likelihood of every choice set, summed, at player abilities sigma * z.
+  real choice_ll(vector z, real sigma, real beta, real tau);
+}
+...
+model {
+  z ~ std_normal();
+  sigma ~ normal(0, 1);
+  beta ~ normal(0, 1);
+  tau ~ normal(0, 1);
+  target += choice_ll(z, sigma, beta, tau);
+}
+</code></pre><h2 id="a-kernel-that-evaluates-a-range-of-rows">A kernel that evaluates a range of rows</h2>
+<p>We&rsquo;ll call the C++ function that does the arithmetic the <em>kernel</em>. The earlier tutorial&rsquo;s functions evaluated every observation. To share the work, the kernel needs one more ability: to evaluate the rows from <code>$r_0$</code> up to <code>$r_1$</code> and return their part of every sum. In the example a row is a choice set, and the kernel&rsquo;s two entry points are</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span>Plan <span style="color:#a6e22e">make_plan</span>(<span style="color:#66d9ef">const</span> Data<span style="color:#f92672">&amp;</span> d, <span style="color:#66d9ef">int64_t</span> m0, <span style="color:#66d9ef">int64_t</span> m1);   <span style="color:#75715e">// prepare the sets m0 .. m1 - 1
+</span></span></span><span style="display:flex;"><span><span style="color:#75715e"></span><span style="color:#66d9ef">double</span> <span style="color:#a6e22e">eval</span>(Plan<span style="color:#f92672">&amp;</span> pl, <span style="color:#66d9ef">const</span> <span style="color:#66d9ef">double</span><span style="color:#f92672">*</span> theta, <span style="color:#66d9ef">double</span> beta, <span style="color:#66d9ef">double</span> tau,
+</span></span><span style="display:flex;"><span>            <span style="color:#66d9ef">double</span><span style="color:#f92672">*</span> grad, <span style="color:#66d9ef">double</span><span style="color:#f92672">*</span> g_beta, <span style="color:#66d9ef">double</span><span style="color:#f92672">*</span> g_tau);   <span style="color:#75715e">// their log likelihood and its partials
+</span></span></span></code></pre></div><p>Three properties make such a kernel safe to share.</p>
+<p>Every output is a sum over rows. The log likelihood is one by definition. The gradient with respect to a player&rsquo;s ability is too: it adds a term for each choice set the player appears in, so the root&rsquo;s part and the helper&rsquo;s part of that one number simply add.</p>
+<p>The order of summation is fixed. The kernel works through the sets in blocks of 256, adds within a block in set order, and adds the blocks in block order, whatever the number of threads. A range always starts on a block boundary. The result then depends only on where the rows are cut between machines, so a run with the same seed and the same shares repeats exactly.</p>
+<p>The arithmetic is the same in every build. Stan compiles a model with fused multiply-add turned off (<code>-ffp-contract=off</code>), and a program you compile yourself has it on by default, which changes the last bits of a result. The kernel states its own choice with <code>#pragma clang fp contract(on)</code> at the top of its function, so the Stan model and the helper compute identical numbers from identical code.</p>
+<h2 id="three-pieces-of-code">Three pieces of code</h2>
+<p>Everything the library asks of you fits in three small pieces.</p>
+<h3 id="the-kernel-as-the-library-sees-it">The kernel as the library sees it</h3>
+<p>The library defines an interface with seven questions, and you answer them for your kernel. Here is the whole answer for the choice model:</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span><span style="color:#66d9ef">class</span> <span style="color:#a6e22e">Kernel</span> <span style="color:#f92672">:</span> <span style="color:#66d9ef">public</span> coeval<span style="color:#f92672">::</span>Kernel {
+</span></span><span style="display:flex;"><span> <span style="color:#66d9ef">public</span><span style="color:#f92672">:</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">explicit</span> Kernel(<span style="color:#66d9ef">const</span> std<span style="color:#f92672">::</span>string<span style="color:#f92672">&amp;</span> path) <span style="color:#f92672">:</span> d_(load_data(path)) {}
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">const</span> Data<span style="color:#f92672">&amp;</span> data() <span style="color:#66d9ef">const</span> { <span style="color:#66d9ef">return</span> d_; }
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">int64_t</span> <span style="color:#a6e22e">rows</span>() <span style="color:#66d9ef">const</span> <span style="color:#66d9ef">override</span> { <span style="color:#66d9ef">return</span> d_.M; }               <span style="color:#75715e">// rows the sum runs over
+</span></span></span><span style="display:flex;"><span><span style="color:#75715e"></span>  <span style="color:#66d9ef">int64_t</span> <span style="color:#a6e22e">block</span>() <span style="color:#66d9ef">const</span> <span style="color:#66d9ef">override</span> { <span style="color:#66d9ef">return</span> choice<span style="color:#f92672">::</span>block; }     <span style="color:#75715e">// a range starts on a multiple of this
+</span></span></span><span style="display:flex;"><span><span style="color:#75715e"></span>  <span style="color:#66d9ef">int</span> <span style="color:#a6e22e">inputs</span>() <span style="color:#66d9ef">const</span> <span style="color:#66d9ef">override</span> { <span style="color:#66d9ef">return</span> <span style="color:#66d9ef">int</span>(d_.P <span style="color:#f92672">+</span> <span style="color:#ae81ff">2</span>); }        <span style="color:#75715e">// theta[P], beta, tau
+</span></span></span><span style="display:flex;"><span><span style="color:#75715e"></span>  <span style="color:#66d9ef">int</span> <span style="color:#a6e22e">outputs</span>() <span style="color:#66d9ef">const</span> <span style="color:#66d9ef">override</span> { <span style="color:#66d9ef">return</span> <span style="color:#66d9ef">int</span>(d_.P <span style="color:#f92672">+</span> <span style="color:#ae81ff">3</span>); }       <span style="color:#75715e">// gradient[P], d beta, d tau, lp
+</span></span></span><span style="display:flex;"><span><span style="color:#75715e"></span>  <span style="color:#66d9ef">uint64_t</span> <span style="color:#a6e22e">data_id</span>() <span style="color:#66d9ef">const</span> <span style="color:#66d9ef">override</span> { <span style="color:#66d9ef">return</span> d_.id; }          <span style="color:#75715e">// a hash of the data
+</span></span></span><span style="display:flex;"><span><span style="color:#75715e"></span>  <span style="color:#66d9ef">void</span> <span style="color:#a6e22e">range</span>(<span style="color:#66d9ef">int64_t</span> r0, <span style="color:#66d9ef">int64_t</span> r1) <span style="color:#66d9ef">override</span> { plan_ <span style="color:#f92672">=</span> make_plan(d_, r0, r1); }
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">void</span> <span style="color:#a6e22e">eval</span>(<span style="color:#66d9ef">const</span> <span style="color:#66d9ef">double</span><span style="color:#f92672">*</span> in, <span style="color:#66d9ef">double</span><span style="color:#f92672">*</span> out) <span style="color:#66d9ef">override</span> {
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">const</span> <span style="color:#66d9ef">int64_t</span> P <span style="color:#f92672">=</span> d_.P;
+</span></span><span style="display:flex;"><span>    out[P <span style="color:#f92672">+</span> <span style="color:#ae81ff">2</span>] <span style="color:#f92672">=</span> choice<span style="color:#f92672">::</span>eval(plan_, in, in[P], in[P <span style="color:#f92672">+</span> <span style="color:#ae81ff">1</span>], out, <span style="color:#f92672">&amp;</span>out[P], <span style="color:#f92672">&amp;</span>out[P <span style="color:#f92672">+</span> <span style="color:#ae81ff">1</span>]);
+</span></span><span style="display:flex;"><span>  }
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span> <span style="color:#66d9ef">private</span><span style="color:#f92672">:</span>
+</span></span><span style="display:flex;"><span>  Data d_;
+</span></span><span style="display:flex;"><span>  Plan plan_;
+</span></span><span style="display:flex;"><span>};
+</span></span></code></pre></div><p><code>inputs()</code> and <code>outputs()</code> are the lengths of the two arrays that travel. <code>range()</code> is called once at start with the rows this process was given. <code>eval()</code> is called at every gradient. <code>data_id()</code> is a hash of every array in the data file, which the root and the helper compare before any work is done; the library provides <code>coeval::hash()</code> to compute it.</p>
+<h3 id="the-helper-program">The helper program</h3>
+<p>The helper is the same kernel with a different <code>main</code>:</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span><span style="color:#75715e">#include</span> <span style="color:#75715e">&#34;../cpp/choice_coeval.hpp&#34;</span><span style="color:#75715e">
+</span></span></span><span style="display:flex;"><span><span style="color:#75715e">#include</span> <span style="color:#75715e">&lt;tbb/global_control.h&gt;</span><span style="color:#75715e">
+</span></span></span><span style="display:flex;"><span><span style="color:#75715e"></span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">int</span> <span style="color:#a6e22e">main</span>(<span style="color:#66d9ef">int</span> argc, <span style="color:#66d9ef">char</span><span style="color:#f92672">**</span> argv) {
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">if</span> (argc <span style="color:#f92672">!=</span> <span style="color:#ae81ff">4</span>) {
+</span></span><span style="display:flex;"><span>    std<span style="color:#f92672">::</span>fprintf(stderr, <span style="color:#e6db74">&#34;usage: choice_helper DATA THREADS WIRE</span><span style="color:#ae81ff">\n</span><span style="color:#e6db74">&#34;</span>);
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">return</span> <span style="color:#ae81ff">3</span>;
+</span></span><span style="display:flex;"><span>  }
+</span></span><span style="display:flex;"><span>  tbb<span style="color:#f92672">::</span>global_control threads(tbb<span style="color:#f92672">::</span>global_control<span style="color:#f92672">::</span>max_allowed_parallelism, std<span style="color:#f92672">::</span>atoi(argv[<span style="color:#ae81ff">2</span>]));
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">try</span> {
+</span></span><span style="display:flex;"><span>    choice<span style="color:#f92672">::</span>Kernel kernel(argv[<span style="color:#ae81ff">1</span>]);
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">return</span> coeval<span style="color:#f92672">::</span>helper_main(kernel, argv[<span style="color:#ae81ff">3</span>]);
+</span></span><span style="display:flex;"><span>  } <span style="color:#66d9ef">catch</span> (<span style="color:#66d9ef">const</span> std<span style="color:#f92672">::</span>exception<span style="color:#f92672">&amp;</span> e) {
+</span></span><span style="display:flex;"><span>    std<span style="color:#f92672">::</span>fprintf(stderr, <span style="color:#e6db74">&#34;choice_helper: %s</span><span style="color:#ae81ff">\n</span><span style="color:#e6db74">&#34;</span>, e.what());
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">return</span> <span style="color:#ae81ff">1</span>;
+</span></span><span style="display:flex;"><span>  }
+</span></span><span style="display:flex;"><span>}
+</span></span></code></pre></div><p>It loads the data, sets its thread count, and hands the kernel to <code>coeval::helper_main</code> with the address it should listen on. That function answers requests until the root tells it to stop, until the root is gone, or until fifteen minutes pass without a request.</p>
+<h3 id="the-call-from-stan">The call from Stan</h3>
+<p>In the earlier tutorial, the Stan-facing function stripped the <code>var</code> wrappers, called the arithmetic on doubles, and returned a <code>make_callback_var</code>. That shape stays. One line changes: where the function called the kernel, it now calls the link.</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span><span style="color:#66d9ef">struct</span> <span style="color:#a6e22e">Shared</span> {
+</span></span><span style="display:flex;"><span>  Kernel kernel;
+</span></span><span style="display:flex;"><span>  coeval<span style="color:#f92672">::</span>Link link;
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">explicit</span> <span style="color:#a6e22e">Shared</span>(<span style="color:#66d9ef">const</span> <span style="color:#66d9ef">char</span><span style="color:#f92672">*</span> path) <span style="color:#f92672">:</span> kernel(path), link(kernel) {}
+</span></span><span style="display:flex;"><span>};
+</span></span></code></pre></div><p>A <code>coeval::Link</code> is the root&rsquo;s end. We build one, once, at the model&rsquo;s first evaluation, from the data file named in an environment variable. From then on, the body of the gradient function reads</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span>  <span style="color:#75715e">// in: theta = sigma * z, then beta and tau, as doubles
+</span></span></span><span style="display:flex;"><span><span style="color:#75715e"></span>  tbb<span style="color:#f92672">::</span>parallel_for(tbb<span style="color:#f92672">::</span>blocked_range<span style="color:#f92672">&lt;</span><span style="color:#66d9ef">int64_t</span><span style="color:#f92672">&gt;</span>(<span style="color:#ae81ff">0</span>, P, <span style="color:#ae81ff">4096</span>), [<span style="color:#f92672">&amp;</span>](<span style="color:#66d9ef">const</span> tbb<span style="color:#f92672">::</span>blocked_range<span style="color:#f92672">&lt;</span><span style="color:#66d9ef">int64_t</span><span style="color:#f92672">&gt;&amp;</span> r) {
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">for</span> (<span style="color:#66d9ef">int64_t</span> i <span style="color:#f92672">=</span> r.begin(); i <span style="color:#f92672">&lt;</span> r.end(); <span style="color:#f92672">++</span>i) {
+</span></span><span style="display:flex;"><span>      vi[i] <span style="color:#f92672">=</span> z(i).vi_;
+</span></span><span style="display:flex;"><span>      in[i] <span style="color:#f92672">=</span> sd <span style="color:#f92672">*</span> z(i).val();
+</span></span><span style="display:flex;"><span>    }
+</span></span><span style="display:flex;"><span>  });
+</span></span><span style="display:flex;"><span>  in[P] <span style="color:#f92672">=</span> beta.val(), in[P <span style="color:#f92672">+</span> <span style="color:#ae81ff">1</span>] <span style="color:#f92672">=</span> tau.val();
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>  s.link.evaluate(in, gr);   <span style="color:#75715e">// every Mac&#39;s rows, added: gradient[P], d beta, d tau, lp
+</span></span></span><span style="display:flex;"><span><span style="color:#75715e"></span>
+</span></span><span style="display:flex;"><span>  <span style="color:#75715e">// chain rule from theta back to z and sigma, then one node for Stan
+</span></span></span><span style="display:flex;"><span><span style="color:#75715e"></span>  ...
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">return</span> stan<span style="color:#f92672">::</span>math<span style="color:#f92672">::</span>make_callback_var(lp, [vi, gr, P](<span style="color:#66d9ef">auto</span><span style="color:#f92672">&amp;</span> out) { ... });
+</span></span></code></pre></div><p><code>link.evaluate(in, out)</code> returns the same numbers the kernel would return for every row. When no helper is configured it calls the kernel in this process and touches no network, so one executable serves both cases.</p>
+<p>The scaling <code>theta = sigma * z</code> happens here, in doubles, spread over the root&rsquo;s cores. This is the same care a threaded Stan model takes when it builds each slice&rsquo;s abilities inside its <code>reduce_sum</code> function: a <code>sigma * z</code> written once for all 107,000 players at the top of the model block would be built on one core at every gradient. The chain rule back to <code>z</code> and <code>sigma</code> takes two lines: <code>$\partial \ell / \partial z_i = \sigma g_i$</code> and <code>$\partial \ell / \partial \sigma = \sum_i g_i z_i$</code>, where <code>$g$</code> is the kernel&rsquo;s gradient with respect to <code>$\theta$</code>.</p>
+<p>One detail is specific to Stan. If the link cannot be set up (a helper is unreachable, or it has other data), the header prints the reason and ends the process. An exception thrown there would reach Stan during its first evaluation, where Stan logs it and carries on trying initial values.</p>
+<h2 id="building">Building</h2>
+<p>Each Mac compiles its own programs from the same sources. The example&rsquo;s build script does this on whichever Mac it runs:</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;"><code class="language-bash" data-lang="bash"><span style="display:flex;"><span>Rscript examples/choice/R/build.R          <span style="color:#75715e"># the root: the helper, a bench program and the Stan model</span>
+</span></span><span style="display:flex;"><span>Rscript examples/choice/R/build.R tools    <span style="color:#75715e"># a Mac that only helps: the helper and the bench program</span>
+</span></span></code></pre></div><p>Two things in it are worth reading. Before compiling, it calls <code>coeval_build_id()</code>, which writes a small header with a number computed from the kernel&rsquo;s sources, the library&rsquo;s sources and the compiler&rsquo;s version. The root and each helper compare that number at start, so a helper compiled from an older edit of the kernel is refused. And the Stan model is compiled with the header as a user header, plus Apple&rsquo;s RDMA library on the link line:</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;"><code class="language-r" data-lang="r"><span style="display:flex;"><span>mod <span style="color:#f92672">&lt;-</span> cmdstanr<span style="color:#f92672">::</span><span style="color:#a6e22e">cmdstan_model</span>(
+</span></span><span style="display:flex;"><span>  <span style="color:#e6db74">&#34;choice.stan&#34;</span>,
+</span></span><span style="display:flex;"><span>  user_header <span style="color:#f92672">=</span> <span style="color:#e6db74">&#34;cpp/choice_ext.hpp&#34;</span>,
+</span></span><span style="display:flex;"><span>  cpp_options <span style="color:#f92672">=</span> <span style="color:#a6e22e">list</span>(stan_threads <span style="color:#f92672">=</span> <span style="color:#66d9ef">TRUE</span>, LDLIBS_OS <span style="color:#f92672">=</span> <span style="color:#e6db74">&#34;-lrdma&#34;</span>),
+</span></span><span style="display:flex;"><span>  dir <span style="color:#f92672">=</span> out
+</span></span><span style="display:flex;"><span>)
+</span></span></code></pre></div><p>The example simulates its own data. A small set for checking and the large one for timing:</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;"><code class="language-bash" data-lang="bash"><span style="display:flex;"><span>Rscript examples/choice/R/make_data.R tiny <span style="color:#ae81ff">2048</span> <span style="color:#ae81ff">8</span> <span style="color:#ae81ff">300</span> <span style="color:#ae81ff">7</span>          <span style="color:#75715e"># M J P G</span>
+</span></span><span style="display:flex;"><span>Rscript examples/choice/R/make_data.R full <span style="color:#ae81ff">524288</span> <span style="color:#ae81ff">30</span> <span style="color:#ae81ff">107000</span> <span style="color:#ae81ff">15</span>
+</span></span></code></pre></div><h2 id="a-first-run-on-one-mac">A first run on one Mac</h2>
+<p>It helps to do by hand, once, what the launcher will do later. Open two terminals in <code>examples/choice</code>. In the first, start a helper with two threads, listening on TCP port 25001. The last number is a token of our choosing that the root must repeat, so a helper only answers the run that started it.</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;"><code class="language-bash" data-lang="bash"><span style="display:flex;"><span>build/&lt;host&gt;/choice_helper data/tiny.bin <span style="color:#ae81ff">2</span> tcp:-:25001:4242
+</span></span></code></pre></div><p>In the second, run the bench program, which calls the kernel through a link fifty times, and tell it about the helper. The setting reads: give half of the rows to the helper at this address.</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;"><code class="language-bash" data-lang="bash"><span style="display:flex;"><span>COEVAL_HELPERS<span style="color:#f92672">=</span>0.5@tcp:127.0.0.1:25001:4242 build/&lt;host&gt;/choice_bench data/tiny.bin <span style="color:#ae81ff">2</span> <span style="color:#ae81ff">50</span> --check
+</span></span></code></pre></div><pre tabindex="0"><code>coeval helper 1 check: within 0
+coeval helpers=1 wires=tcp cuts=1024 rows=2048 evals=50 ms_total=0.6450 ms_send=0.0491 ms_local=0.3986 ms_wait=0.1974 ms_helper=0.4078
+choice_bench threads=2 reps=50 helpers=1 ms_min=0.2435 ms_median=0.5146 ms_max=2.2648 lp=-4469.584074039466
+choice_bench check: largest relative difference from one process 6.21e-16: PASS
+</code></pre><p>The first line is a check the library makes on its own, described below. The second is the link&rsquo;s summary, printed when it ends. <code>cuts=1024</code> says the root took rows 0 to 1023 and the helper the rest. The four timers are averages per evaluation: the whole evaluation, handing the inputs to the network, the root&rsquo;s own rows, and the wait from the end of the root&rsquo;s work until the helper&rsquo;s reply was in. <code>ms_helper</code> is the helper&rsquo;s own work, as the helper measured it. The last line comes from <code>--check</code>: the bench program evaluated every row in one process and compared.</p>
+<p>The helper&rsquo;s terminal has returned to its prompt. The root told it to stop.</p>
+<p>This run is no faster than one process, since both halves share one Mac&rsquo;s cores. It shows that the pieces work.</p>
+<h2 id="two-macs">Two Macs</h2>
+<p>For two Macs, three things have to be true.</p>
+<p>Both Macs see the project at the same path. A folder shared from one of them is the simplest way, and it gives both the same data file and a common place for the helper&rsquo;s log.</p>
+<p>The root can start a program on the helper through ssh with no password prompt.</p>
+<p>The ssh name the root uses resolves to the helper&rsquo;s address on the link the messages should take. A Mac often has several routes to another (Wi-Fi, Ethernet, a Thunderbolt cable), and the library uses the one the name points at. An entry in <code>~/.ssh/config</code> settles it:</p>
+<pre tabindex="0"><code>Host m3-studio
+  HostName 10.10.0.1
+</code></pre><p>where 10.10.0.2 is the helper&rsquo;s address on the Thunderbolt cable.</p>
+<p>The library&rsquo;s R file starts and stops helpers. A complete launcher for one chain is short:</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;"><code class="language-r" data-lang="r"><span style="display:flex;"><span><span style="color:#a6e22e">library</span>(cmdstanr)
+</span></span><span style="display:flex;"><span><span style="color:#a6e22e">source</span>(<span style="color:#e6db74">&#34;R/coeval.R&#34;</span>)                      <span style="color:#75715e"># from the library&#39;s folder</span>
+</span></span><span style="display:flex;"><span>here <span style="color:#f92672">&lt;-</span> <span style="color:#e6db74">&#34;/path/both/Macs/see/coeval/examples/choice&#34;</span>
+</span></span><span style="display:flex;"><span>mod <span style="color:#f92672">&lt;-</span> <span style="color:#a6e22e">cmdstan_model</span>(exe_file <span style="color:#f92672">=</span> <span style="color:#a6e22e">file.path</span>(here, <span style="color:#e6db74">&#34;build/&lt;root host&gt;/choice&#34;</span>))
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>helper <span style="color:#f92672">&lt;-</span> <span style="color:#a6e22e">list</span>(
+</span></span><span style="display:flex;"><span>  host <span style="color:#f92672">=</span> <span style="color:#e6db74">&#34;m3-studio&#34;</span>,                     <span style="color:#75715e"># the ssh name</span>
+</span></span><span style="display:flex;"><span>  share <span style="color:#f92672">=</span> <span style="color:#ae81ff">0.38</span>,                           <span style="color:#75715e"># the part of the rows it evaluates</span>
+</span></span><span style="display:flex;"><span>  command <span style="color:#f92672">=</span> <span style="color:#a6e22e">c</span>(<span style="color:#a6e22e">file.path</span>(here, <span style="color:#e6db74">&#34;build/&lt;helper host&gt;/choice_helper&#34;</span>), <span style="color:#a6e22e">file.path</span>(here, <span style="color:#e6db74">&#34;data/full.bin&#34;</span>), <span style="color:#e6db74">&#34;32&#34;</span>)
+</span></span><span style="display:flex;"><span>)
+</span></span><span style="display:flex;"><span>job <span style="color:#f92672">&lt;-</span> <span style="color:#a6e22e">coeval_start</span>(<span style="color:#a6e22e">list</span>(helper), log_dir <span style="color:#f92672">=</span> <span style="color:#a6e22e">file.path</span>(here, <span style="color:#e6db74">&#34;logs&#34;</span>))
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#a6e22e">Sys.setenv</span>(CHOICE_DATA <span style="color:#f92672">=</span> <span style="color:#a6e22e">file.path</span>(here, <span style="color:#e6db74">&#34;data/full.bin&#34;</span>),
+</span></span><span style="display:flex;"><span>           COEVAL_HELPERS <span style="color:#f92672">=</span> <span style="color:#a6e22e">sub</span>(<span style="color:#e6db74">&#34;^COEVAL_HELPERS=&#34;</span>, <span style="color:#e6db74">&#34;&#34;</span>, job<span style="color:#f92672">$</span>env))
+</span></span><span style="display:flex;"><span>fit <span style="color:#f92672">&lt;-</span> mod<span style="color:#f92672">$</span><span style="color:#a6e22e">sample</span>(data <span style="color:#f92672">=</span> <span style="color:#a6e22e">file.path</span>(here, <span style="color:#e6db74">&#34;data/full.json&#34;</span>), chains <span style="color:#f92672">=</span> <span style="color:#ae81ff">1</span>, threads_per_chain <span style="color:#f92672">=</span> <span style="color:#ae81ff">36</span>)
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#a6e22e">coeval_stop</span>(job)                          <span style="color:#75715e"># returns anything the helper printed</span>
+</span></span></code></pre></div><p><code>coeval_start()</code> looks at the link between the two Macs. When both ends have an active RDMA device on it, which is the case for a Thunderbolt 5 cable between two Macs that support it, the messages go by RDMA; otherwise by TCP. It picks a port and a token for this run, starts the helper through ssh, and returns the setting the root needs. A list with several entries starts several helpers; the root takes the first rows and each helper the next.</p>
+<p>The share is the one number you choose. Time the kernel alone on each Mac, with the bench program and no helper. The best share for a helper is its speed over the sum of the speeds. My M5 Ultra takes 29 ms for the kernel and the M3 Ultra 47 ms, so the M3 Ultra&rsquo;s share is <code>$(1/47) / (1/29 + 1/47) = 0.38$</code>, and the two together should take about <code>$1 / (1/29 + 1/47) = 17.9$</code> ms. They took 18.6. An older Mac is given less to do, in proportion, and every share finishes at about the same moment.</p>
+<p>A link serves one chain, and a helper serves one link. A fit of four chains is therefore four of these jobs side by side: each chain is its own root with its own helpers, started by its own call to <code>coeval_start()</code>, and the chains divide each Mac&rsquo;s cores among them as they would on one machine.</p>
+<h2 id="checks-before-any-number-is-trusted">Checks before any number is trusted</h2>
+<p>A shared gradient that is subtly wrong would be worse than a slow one, because the sampler would run and produce numbers. Three layers of checks stand between a mistake and a posterior.</p>
+<p>The first is yours, and it is the one the earlier tutorial ended on: the C++ model against the plain Stan model, at the same point. With BridgeStan,</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;"><code class="language-r" data-lang="r"><span style="display:flex;"><span><span style="color:#a6e22e">library</span>(bridgestan)
+</span></span><span style="display:flex;"><span><span style="color:#a6e22e">Sys.setenv</span>(CHOICE_DATA <span style="color:#f92672">=</span> <span style="color:#e6db74">&#34;data/tiny.bin&#34;</span>)
+</span></span><span style="display:flex;"><span>kernel <span style="color:#f92672">&lt;-</span> StanModel<span style="color:#f92672">$</span><span style="color:#a6e22e">new</span>(<span style="color:#e6db74">&#34;build/&lt;host&gt;/twin/choice_model.so&#34;</span>, <span style="color:#e6db74">&#34;data/tiny_ref.json&#34;</span>, <span style="color:#ae81ff">1</span>)
+</span></span><span style="display:flex;"><span>plain <span style="color:#f92672">&lt;-</span> StanModel<span style="color:#f92672">$</span><span style="color:#a6e22e">new</span>(<span style="color:#e6db74">&#34;build/&lt;host&gt;/twin/choice_ref_model.so&#34;</span>, <span style="color:#e6db74">&#34;data/tiny_ref.json&#34;</span>, <span style="color:#ae81ff">1</span>)
+</span></span><span style="display:flex;"><span>point <span style="color:#f92672">&lt;-</span> <span style="color:#a6e22e">rnorm</span>(kernel<span style="color:#f92672">$</span><span style="color:#a6e22e">param_unc_num</span>(), <span style="color:#ae81ff">0</span>, <span style="color:#ae81ff">0.5</span>)
+</span></span><span style="display:flex;"><span>a <span style="color:#f92672">&lt;-</span> kernel<span style="color:#f92672">$</span><span style="color:#a6e22e">log_density_gradient</span>(point)
+</span></span><span style="display:flex;"><span>b <span style="color:#f92672">&lt;-</span> plain<span style="color:#f92672">$</span><span style="color:#a6e22e">log_density_gradient</span>(point)
+</span></span><span style="display:flex;"><span><span style="color:#a6e22e">c</span>(a<span style="color:#f92672">$</span>val, b<span style="color:#f92672">$</span>val)                      <span style="color:#75715e"># -4144.278 -4144.278</span>
+</span></span><span style="display:flex;"><span><span style="color:#a6e22e">max</span>(<span style="color:#a6e22e">abs</span>(a<span style="color:#f92672">$</span>gradient <span style="color:#f92672">-</span> b<span style="color:#f92672">$</span>gradient))    <span style="color:#75715e"># 5.8e-13</span>
+</span></span></code></pre></div><p>This check involves no helper. It establishes that the kernel computes the model.</p>
+<p>The second layer runs when the link starts. Each helper must report the same sizes, the same data hash and the same build number as the root. A helper with yesterday&rsquo;s data file or last week&rsquo;s kernel is refused, with a message that says which.</p>
+<p>The third runs at the first evaluation. The root computes every helper&rsquo;s rows itself, once, and compares them with what each helper returned; they must agree to <code>$10^{-10}$</code>. That is the line <code>coeval helper 1 check: within 0</code> above. A helper that somehow computes something else stops the run at its first gradient. After that, every reply carries the number of the evaluation it answers, so a late or repeated message cannot be taken for a current one.</p>
+<p>Machines also fail in mid-run. When a helper dies, the root notices within a fraction of a second; when a helper hangs, the root gives up after <code>COEVAL_TIMEOUT</code> seconds (120 unless you set it). In both cases the link raises an error and never returns a partial sum. Stan ends the chain and closes its output file, so the draws written up to that point are kept. I tested both by killing and by freezing a helper during sampling.</p>
+<h2 id="timings">Timings</h2>
+<p>The timings are of the kernel, in milliseconds per gradient, on the large data set (107,000 parameters), with the machines otherwise idle. The baseline in each comparison is one Mac running the threaded kernel on all of its cores, which is the best that Mac can do alone with this code. No row compares against plain Stan or against a single core.</p>
+<table>
+  <thead>
+      <tr>
+          <th>Macs</th>
+          <th>Link to the root</th>
+          <th>Share of the rows</th>
+          <th>Kernel, ms per gradient</th>
+      </tr>
+  </thead>
+  <tbody>
+      <tr>
+          <td>M5 Ultra alone (36 cores)</td>
+          <td></td>
+          <td></td>
+          <td>29</td>
+      </tr>
+      <tr>
+          <td>M3 Ultra alone (32 cores)</td>
+          <td></td>
+          <td></td>
+          <td>47</td>
+      </tr>
+      <tr>
+          <td>M2 Ultra alone (24 cores)</td>
+          <td></td>
+          <td></td>
+          <td>76</td>
+      </tr>
+      <tr>
+          <td>M5 Ultra and M3 Ultra</td>
+          <td>Thunderbolt 5, RDMA</td>
+          <td>62% and 38%</td>
+          <td>18.6</td>
+      </tr>
+      <tr>
+          <td>M5 Ultra and M3 Ultra</td>
+          <td>Thunderbolt 5, TCP</td>
+          <td>62% and 38%</td>
+          <td>19.1</td>
+      </tr>
+      <tr>
+          <td>M5 Ultra, M3 Ultra and M2 Ultra</td>
+          <td>Thunderbolt 5, RDMA; 10 Gb Ethernet, TCP</td>
+          <td>51.5%, 32% and 16.5%</td>
+          <td>15.7</td>
+      </tr>
+  </tbody>
+</table>
+<p>For the owner of the M5 Ultra, an M3 Ultra on a cable makes the kernel 1.6 times as fast, and an M2 Ultra on Ethernet brings that to 1.8. Seen from the M3 Ultra the same pairing is worth 2.5 times. A second M5 Ultra would take half of the rows, so by the same arithmetic as for the shares the pair should take about 15 ms; I have one M5 Ultra and have not measured that.</p>
+<p>Inside the sampler each gradient costs a little more than the kernel. On the M3 Ultra, Stan&rsquo;s own work on 107,000 parameters added about 1.9 ms: the priors, the sampler&rsquo;s vector arithmetic, the output. That part stays on the root and is not shared, which is one reason to root the chain on the fastest Mac.</p>
+<p>The exchange is the price of sharing, and it grows with the number of parameters, since the parameters go out and the gradient comes back at every evaluation:</p>
+<table>
+  <thead>
+      <tr>
+          <th>Parameters</th>
+          <th>Message each way</th>
+          <th>RDMA, Thunderbolt 5</th>
+          <th>TCP, Thunderbolt 5</th>
+          <th>TCP, 10 Gb Ethernet</th>
+      </tr>
+  </thead>
+  <tbody>
+      <tr>
+          <td>107,000</td>
+          <td>0.86 MB</td>
+          <td>0.2 to 0.4 ms</td>
+          <td>0.7 to 0.9 ms</td>
+          <td>2.1 ms</td>
+      </tr>
+      <tr>
+          <td>600,000</td>
+          <td>4.8 MB</td>
+          <td>1.3 ms</td>
+          <td>2.6 ms</td>
+          <td>9.2 ms</td>
+      </tr>
+      <tr>
+          <td>2,000,000</td>
+          <td>16 MB</td>
+          <td>4.3 ms</td>
+          <td>7.2 ms</td>
+          <td>29 ms</td>
+      </tr>
+  </tbody>
+</table>
+<h2 id="the-cases-where-sharing-pays">The cases where sharing pays</h2>
+<p>Sharing pays when the kernel&rsquo;s time is large beside the exchange. A gradient of 50 ms with 100,000 parameters loses less than one percent to a Thunderbolt 5 cable. A gradient of 2 ms loses everything, on any link.</p>
+<p>It pays in a mixed set of machines. Shares follow speed, so an older Mac contributes what it can and slows nobody: the M2 Ultra, at 38 percent of the M5 Ultra&rsquo;s speed and on the slowest link, still took the kernel from 18.6 ms with two Macs to 15.7 ms with three.</p>
+<p>It pays whenever the wall time of a chain is the limit, with one chain or with four. Sharing adds no computing power: two equal Macs that each run two chains produce about as many draws per hour as the same two Macs sharing all four. The gain is in how the power is spread. With one chain in development, every Mac works on it. With four chains on Macs of different speeds, a chain left alone on the slowest Mac sets the time of the whole fit, and sharing gives each chain a part of every Mac, so the four should finish together.</p>
+<p>And it pays only for the part that is a sum over rows in a C++ kernel. Whatever else the model does stays on the root, on Stan&rsquo;s tape, at the root&rsquo;s speed. If that remainder is large, the earlier tutorial is the place to start.</p>
+<h2 id="summary">Summary</h2>
+<p>The recipe for sharing one chain&rsquo;s gradient between Macs:</p>
+<ol>
+<li>Begin with a hand-coded kernel on doubles that is already checked against the plain Stan model.</li>
+<li>Give the kernel a range of rows to evaluate, with a fixed order of summation, so that every output is a sum of parts.</li>
+<li>Describe it to the library in one small class, write the four-line helper, and replace the kernel call in the Stan header with <code>link.evaluate()</code>.</li>
+<li>Build on each Mac, run both ends on one Mac with a tiny data set, and read the checks.</li>
+<li>Time the kernel alone on each Mac, root the chain on the fastest, set the shares from the speeds, and start the helpers from the launcher.</li>
+</ol>
+<p>The earlier tutorial ended on a trade: hand-coded gradients are more work to write, verify and maintain, and they are worth it for the functions that earn it. This step asks for much less. The kernel is the hard part, and it is already written. It gains, for one chain, the use of every Mac within reach of a cable, the older ones included.</p>
+
+            </div>
+        </article>
+
+        <hr />
+
+        <div class="post-info">
+  				<p>
+  					<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-tag meta-icon"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path><line x1="7" y1="7" x2="7" y2="7"></line></svg><span class="tag"><a href="https://ssp3nc3r.github.io/tags/stan">Stan</a></span><span class="tag"><a href="https://ssp3nc3r.github.io/tags/c&#43;&#43;">C&#43;&#43;</a></span><span class="tag"><a href="https://ssp3nc3r.github.io/tags/parallel-computing">parallel computing</a></span><span class="tag"><a href="https://ssp3nc3r.github.io/tags/rdma">RDMA</a></span><span class="tag"><a href="https://ssp3nc3r.github.io/tags/thunderbolt">Thunderbolt</a></span><span class="tag"><a href="https://ssp3nc3r.github.io/tags/bayesian-modeling">Bayesian modeling</a></span>
+  				</p>
+  		</div>
+    </main>
+
+            </div>
+
+            
+                <footer class="footer">
+    <div class="footer__inner">
+        <div class="footer__content">
+            
+            <span></span>
+        </div>
+    </div>
+    <div class="footer__inner">
+        <div class="footer__content">
+        </div>
+    </div>
+    <script>
+    
+    
+    (function () {
+      var codes = document.getElementsByTagName('code'), i, code, text;
+      for (i = 0; i < codes.length; i++) {
+        code = codes[i];
+        if (code.parentNode.tagName === 'PRE' || code.childElementCount !== 0) continue;
+        text = code.textContent;
+        if (/^\$[^$]+\$$/.test(text)) text = '\\(' + text.slice(1, -1) + '\\)';
+        if (/^\\\([\s\S]+\\\)$/.test(text) || /^\\\[[\s\S]+\\\]$/.test(text) || /^\$\$[\s\S]+\$\$$/.test(text)) {
+          var span = document.createElement('span');
+          span.textContent = text;
+          code.parentNode.replaceChild(span, code);
+          i--;
+        }
+      }
+    })();
+    window.MathJax = {
+      tex: {
+        inlineMath: [['$', '$'], ['\\(', '\\)']],
+        displayMath: [['$$', '$$'], ['\\[', '\\]']],
+        processEscapes: true
+      },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+    </script>
+    <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</footer>
+
+            
+        </div>
+
+        
+
+
+
+
+<script type="text/javascript" src="https://ssp3nc3r.github.io/bundle.min.6afa5136062f902a84dbe26018a40d09387dada845fd057df361ee98b44cdabf485fc28bd2fc3a0c0a14fb5af28755a6cba473d2153fe01c875872ba20c542a1.js" integrity="sha512-avpRNgYvkCqE2&#43;JgGKQNCTh9rahF/QV982HumLRM2r9IX8KL0vw6DAoU&#43;1ryh1Wmy6Rz0hU/4ByHWHK6IMVCoQ=="></script>
+    <script>
+        (function(i,s,o,g,r,a,m){i['GoogleAnalyticsObject']=r;i[r]=i[r]||function(){
+        (i[r].q=i[r].q||[]).push(arguments)},i[r].l=1*new Date();a=s.createElement(o),
+        m=s.getElementsByTagName(o)[0];a.async=1;a.src=g;m.parentNode.insertBefore(a,m)
+        })(window,document,'script','//www.google-analytics.com/analytics.js','ga');
+        ga('create', 'G-1V94CLF78W', 'auto');
+        ga('send', 'pageview');
+    </script>
+
+
+	
+		<script src="https://ssp3nc3r.github.io/js/typewriter.js"></script>
+	
+
+
+    </body>
+</html>

@@ -1,0 +1,2 @@
+{{- /* Put an SVG from the page bundle into the page itself, so it takes the theme's text colour (light or dark). Usage: {{< inline-svg "images/figure.svg" >}} */ -}}
+{{- with .Page.Resources.GetMatch (.Get 0) -}}<div class="inline-svg" style="display:block;width:100%;margin:25px 0">{{ .Content | safeHTML }}</div>{{- else -}}{{ errorf "inline-svg: %q not found in %s" (.Get 0) .Page.File.Path }}{{- end -}}

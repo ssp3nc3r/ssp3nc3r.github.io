@@ -6,20 +6,41 @@
     <description>Recent content in Categories on Dr. Scott Spencer</description>
     <generator>Hugo</generator>
     <language>en</language>
-    <lastBuildDate>Tue, 30 Jun 2026 00:00:00 +0000</lastBuildDate>
+    <lastBuildDate>Wed, 02 Dec 2026 00:00:00 +0000</lastBuildDate>
     <atom:link href="https://ssp3nc3r.github.io/categories/index.xml" rel="self" type="application/rss+xml" />
+    <item>
+      <title>Bayesian</title>
+      <link>https://ssp3nc3r.github.io/categories/bayesian/</link>
+      <pubDate>Wed, 02 Dec 2026 00:00:00 +0000</pubDate>
+      <guid>https://ssp3nc3r.github.io/categories/bayesian/</guid>
+      <description></description>
+    </item>
+    <item>
+      <title>C&#43;&#43;</title>
+      <link>https://ssp3nc3r.github.io/categories/c&#43;&#43;/</link>
+      <pubDate>Wed, 02 Dec 2026 00:00:00 +0000</pubDate>
+      <guid>https://ssp3nc3r.github.io/categories/c&#43;&#43;/</guid>
+      <description></description>
+    </item>
+    <item>
+      <title>Performance</title>
+      <link>https://ssp3nc3r.github.io/categories/performance/</link>
+      <pubDate>Wed, 02 Dec 2026 00:00:00 +0000</pubDate>
+      <guid>https://ssp3nc3r.github.io/categories/performance/</guid>
+      <description></description>
+    </item>
+    <item>
+      <title>Stan</title>
+      <link>https://ssp3nc3r.github.io/categories/stan/</link>
+      <pubDate>Wed, 02 Dec 2026 00:00:00 +0000</pubDate>
+      <guid>https://ssp3nc3r.github.io/categories/stan/</guid>
+      <description></description>
+    </item>
     <item>
       <title>Baseball</title>
       <link>https://ssp3nc3r.github.io/categories/baseball/</link>
       <pubDate>Tue, 30 Jun 2026 00:00:00 +0000</pubDate>
       <guid>https://ssp3nc3r.github.io/categories/baseball/</guid>
-      <description></description>
-    </item>
-    <item>
-      <title>Bayesian</title>
-      <link>https://ssp3nc3r.github.io/categories/bayesian/</link>
-      <pubDate>Tue, 30 Jun 2026 00:00:00 +0000</pubDate>
-      <guid>https://ssp3nc3r.github.io/categories/bayesian/</guid>
       <description></description>
     </item>
     <item>
@@ -37,13 +58,6 @@
       <description></description>
     </item>
     <item>
-      <title>Stan</title>
-      <link>https://ssp3nc3r.github.io/categories/stan/</link>
-      <pubDate>Tue, 30 Jun 2026 00:00:00 +0000</pubDate>
-      <guid>https://ssp3nc3r.github.io/categories/stan/</guid>
-      <description></description>
-    </item>
-    <item>
       <title>Football</title>
       <link>https://ssp3nc3r.github.io/categories/football/</link>
       <pubDate>Thu, 11 Jun 2026 00:00:00 +0000</pubDate>
@@ -55,20 +69,6 @@
       <link>https://ssp3nc3r.github.io/categories/simulation/</link>
       <pubDate>Thu, 11 Jun 2026 00:00:00 +0000</pubDate>
       <guid>https://ssp3nc3r.github.io/categories/simulation/</guid>
-      <description></description>
-    </item>
-    <item>
-      <title>C&#43;&#43;</title>
-      <link>https://ssp3nc3r.github.io/categories/c&#43;&#43;/</link>
-      <pubDate>Sun, 15 Feb 2026 00:00:00 +0000</pubDate>
-      <guid>https://ssp3nc3r.github.io/categories/c&#43;&#43;/</guid>
-      <description></description>
-    </item>
-    <item>
-      <title>Performance</title>
-      <link>https://ssp3nc3r.github.io/categories/performance/</link>
-      <pubDate>Sun, 15 Feb 2026 00:00:00 +0000</pubDate>
-      <guid>https://ssp3nc3r.github.io/categories/performance/</guid>
       <description></description>
     </item>
     <item>

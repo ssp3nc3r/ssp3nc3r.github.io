@@ -62,7 +62,23 @@ The short version: Stan’s autodiff is general-purpose and excellent. But when 
   <meta itemprop="dateModified" content="2026-02-15T00:00:00+00:00">
   <meta itemprop="wordCount" content="179">
   <meta itemprop="image" content="https://ssp3nc3r.github.io/">
-  <meta itemprop="keywords" content="Stan,C&#43;&#43;,Autodiff,Optimization,Bayesian Modeling">
+  <meta itemprop="keywords" content="Stan,C&#43;&#43;,Autodiff,Optimization,Bayesian Modeling"><meta property="og:url" content="https://ssp3nc3r.github.io/post/hand-coded-cpp-gradients-for-stan/">
+  <meta property="og:site_name" content="Dr. Scott Spencer">
+  <meta property="og:title" content="Hand-coded C&#43;&#43; gradients for Stan">
+  <meta property="og:description" content="I wrote a tutorial on a technique that isn’t in the Stan documentation: hand-coding C&#43;&#43; gradients to bypass Stan’s automatic differentiation system.
+The short version: Stan’s autodiff is general-purpose and excellent. But when a model has millions of repetitive operations — gathering indexed parameters, computing the same likelihood across 1.5 million observations — the bookkeeping overhead can dominate the actual math. You can replace that overhead with analytic gradients, using the same internal mechanism Stan’s own developers use for built-in functions.">
+  <meta property="og:locale" content="en">
+  <meta property="og:type" content="article">
+    <meta property="article:section" content="post">
+    <meta property="article:published_time" content="2026-02-15T00:00:00+00:00">
+    <meta property="article:modified_time" content="2026-02-15T00:00:00+00:00">
+    <meta property="article:tag" content="Stan">
+    <meta property="article:tag" content="C&#43;&#43;">
+    <meta property="article:tag" content="Autodiff">
+    <meta property="article:tag" content="Optimization">
+    <meta property="article:tag" content="Bayesian Modeling">
+    <meta property="og:image" content="https://ssp3nc3r.github.io/">
+
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:image" content="https://ssp3nc3r.github.io/">
   <meta name="twitter:title" content="Hand-coded C&#43;&#43; gradients for Stan">

@@ -56,18 +56,32 @@ From the cores of one Mac to several Macs The earlier tutorial has two sections 
 
 
   <meta itemprop="name" content="One Stan chain across RDMA-connected Macs">
-  <meta itemprop="description" content="An earlier tutorial showed how to hand-code a gradient in C&#43;&#43;, and then how to spread one chain’s gradient over the cores of one machine. This one carries the same idea across machines: Macs joined by Thunderbolt 5 cables and RDMA, where a chain’s parameters and gradients cross from one Mac’s memory to another’s in a fraction of a millisecond.
-From the cores of one Mac to several Macs The earlier tutorial has two sections on threading a single chain: one with reduce_sum and one with raw TBB. Both rest on one observation. A chain’s steps are sequential, but the work inside one step is a sum: the log likelihood adds a term for every observation, and so does its gradient. So we cut the observations into slices, each core evaluates a slice, and we add the partial sums. The chain is still one chain. Each of its gradients arrives sooner.">
+  <meta itemprop="description" content="Sharing one Stan chain&#39;s gradient between Macs over Thunderbolt 5 and RDMA, with a small C&#43;&#43; library and a worked example.">
   <meta itemprop="datePublished" content="2026-12-02T00:00:00+00:00">
   <meta itemprop="dateModified" content="2026-12-02T00:00:00+00:00">
   <meta itemprop="wordCount" content="4454">
-  <meta itemprop="image" content="https://ssp3nc3r.github.io/">
-  <meta itemprop="keywords" content="Stan,C&#43;&#43;,Parallel Computing,RDMA,Thunderbolt,Bayesian Modeling">
+  <meta itemprop="image" content="https://ssp3nc3r.github.io/post/one-stan-chain-across-rdma-connected-macs/images/share-card.png">
+  <meta itemprop="keywords" content="Stan,C&#43;&#43;,Parallel Computing,RDMA,Thunderbolt,Bayesian Modeling"><meta property="og:url" content="https://ssp3nc3r.github.io/post/one-stan-chain-across-rdma-connected-macs/">
+  <meta property="og:site_name" content="Dr. Scott Spencer">
+  <meta property="og:title" content="One Stan chain across RDMA-connected Macs">
+  <meta property="og:description" content="Sharing one Stan chain&#39;s gradient between Macs over Thunderbolt 5 and RDMA, with a small C&#43;&#43; library and a worked example.">
+  <meta property="og:locale" content="en">
+  <meta property="og:type" content="article">
+    <meta property="article:section" content="post">
+    <meta property="article:published_time" content="2026-12-02T00:00:00+00:00">
+    <meta property="article:modified_time" content="2026-12-02T00:00:00+00:00">
+    <meta property="article:tag" content="Stan">
+    <meta property="article:tag" content="C&#43;&#43;">
+    <meta property="article:tag" content="Parallel Computing">
+    <meta property="article:tag" content="RDMA">
+    <meta property="article:tag" content="Thunderbolt">
+    <meta property="article:tag" content="Bayesian Modeling">
+    <meta property="og:image" content="https://ssp3nc3r.github.io/post/one-stan-chain-across-rdma-connected-macs/images/share-card.png">
+
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:image" content="https://ssp3nc3r.github.io/">
+  <meta name="twitter:image" content="https://ssp3nc3r.github.io/post/one-stan-chain-across-rdma-connected-macs/images/share-card.png">
   <meta name="twitter:title" content="One Stan chain across RDMA-connected Macs">
-  <meta name="twitter:description" content="An earlier tutorial showed how to hand-code a gradient in C&#43;&#43;, and then how to spread one chain’s gradient over the cores of one machine. This one carries the same idea across machines: Macs joined by Thunderbolt 5 cables and RDMA, where a chain’s parameters and gradients cross from one Mac’s memory to another’s in a fraction of a millisecond.
-From the cores of one Mac to several Macs The earlier tutorial has two sections on threading a single chain: one with reduce_sum and one with raw TBB. Both rest on one observation. A chain’s steps are sequential, but the work inside one step is a sum: the log likelihood adds a term for every observation, and so does its gradient. So we cut the observations into slices, each core evaluates a slice, and we add the partial sums. The chain is still one chain. Each of its gradients arrives sooner.">
+  <meta name="twitter:description" content="Sharing one Stan chain&#39;s gradient between Macs over Thunderbolt 5 and RDMA, with a small C&#43;&#43; library and a worked example.">
 
 
 

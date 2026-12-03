@@ -16,7 +16,9 @@ tags:
   - Thunderbolt
   - Bayesian modeling
 comments: no
-images: ~
+images:
+  - images/share-card.png
+description: Sharing one Stan chain's gradient between Macs over Thunderbolt 5 and RDMA, with a small C++ library and a worked example.
 ---
 
 *An earlier [tutorial](/publications/papers/stan-custom-cpp-tutorial.html) showed how to hand-code a gradient in C++, and then how to spread one chain's gradient over the cores of one machine. This one carries the same idea across machines: Macs joined by Thunderbolt 5 cables and RDMA, where a chain's parameters and gradients cross from one Mac's memory to another's in a fraction of a millisecond.*
